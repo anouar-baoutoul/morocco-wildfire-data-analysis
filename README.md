@@ -1,67 +1,150 @@
-# Morocco Wildfire Data Analysis
+<div align="center">
 
-Analyse exploratoire des feux de forêt au Maroc à partir des détections, des observations météorologiques et des informations géographiques associées.
+# 🔥 Morocco Wildfire Data Analysis
 
-Le dépôt suit les trois étapes du projet de fin de module : analyse univariée, analyse bivariée et analyse multivariée. Chaque étape possède son notebook R Markdown, ses données utiles et ses résultats.
+### Comprendre les feux de forêt au Maroc grâce aux données
 
-## Structure du dépôt
+**R · statistiques · météo · analyse de données**
 
-```text
-.
-├── Analyse_Univariee/
-│   ├── Analyse_Univariee_Feux_Maroc.Rmd
-│   ├── Analyse_Univariee_Feux_Maroc.html
-│   ├── dataset_feux_meteo_prepare.csv
-│   ├── dataset_normalise_R.csv
-│   └── figure/
-├── Analyse_Bivariee/
-│   ├── Analyse_Bivariee_Feux_Maroc.Rmd
-│   ├── Analyse_Bivariee_Feux_Maroc.html
-│   ├── Rapport_Analyse_Bivariee_Feux_Maroc.pdf
-│   ├── dataset_feux_meteo_prepare.csv
-│   └── figure/
-└── Analyse_Multivariee/
-    ├── Analyse_Multivariee_Feux_Maroc.Rmd
-    ├── Analyse_Multivariee_Feux_Maroc.pdf
-    ├── dataset_feux_meteo_prepare.csv
-    └── figure/
-```
+[![GitHub stars](https://img.shields.io/github/stars/anouar-baoutoul/morocco-wildfire-data-analysis?style=for-the-badge&logo=github&color=yellow)](https://github.com/anouar-baoutoul/morocco-wildfire-data-analysis/stargazers)
+[![GitHub forks](https://img.shields.io/github/forks/anouar-baoutoul/morocco-wildfire-data-analysis?style=for-the-badge&logo=github)](https://github.com/anouar-baoutoul/morocco-wildfire-data-analysis/network/members)
+[![R](https://img.shields.io/badge/R-analysis-276DC3?style=for-the-badge&logo=r&logoColor=white)](https://www.r-project.org/)
+[![Observations](https://img.shields.io/badge/observations-22%20788-2E8B57?style=for-the-badge)](#données)
 
-| Étape | Dossier | Analyses principales |
-|---|---|---|
-| 1 | [`Analyse_Univariee/`](Analyse_Univariee/) | Description des variables, qualité des données, valeurs manquantes et atypiques, distributions, graphiques et normalisation. |
-| 2 | [`Analyse_Bivariee/`](Analyse_Bivariee/) | Relations entre variables : corrélations, comparaisons de groupes, tests d’association, régression et interprétation. |
-| 3 | [`Analyse_Multivariee/`](Analyse_Multivariee/) | AFC et ACM pour les variables catégorielles, ACP pour les variables numériques, inertie, contributions, cos² et plans factoriels. |
+[Explorer les analyses](#-les-trois-analyses) · [Voir les résultats](#-aperçu-des-résultats) · [Reproduire](#-démarrage-rapide)
 
-## Démarrage rapide
+</div>
+
+---
+
+## Le projet
+
+Ce dépôt étudie les observations de feux au Maroc et leur contexte météorologique et géographique. Il rassemble **22 788 observations** et **17 variables**, puis avance en trois étapes : décrire les données, étudier les relations entre variables et résumer les profils multivariés.
+
+L’objectif est de rendre chaque étape **lisible, vérifiable et reproductible** : le code source R Markdown, les données utilisées et les principaux résultats sont regroupés dans le dossier de chaque analyse.
+
+## 🔎 Aperçu des résultats
+
+<div align="center">
+
+| Répartition spatiale | Évolution temporelle |
+|:---:|:---:|
+| ![Observations de feux et contour géographique du Maroc](Analyse_Univariee/figure/nuage-spatial-1.png) | ![Effectifs annuels et mensuels de 2018 à 2025](Analyse_Univariee/figure/courbes-temporelles-1.png) |
+| Localisation des observations | Activité observée selon la période |
+
+</div>
+
+<div align="center">
+
+| Relations météo | Analyse factorielle |
+|:---:|:---:|
+| ![Relations entre température, humidité, précipitations et vent](Analyse_Bivariee/figure/nuages-1.png) | ![Carte factorielle de l’AFC entre mois et classes de température](Analyse_Multivariee/figure/afc-graphique-1.png) |
+| Température, humidité, précipitations et vent | Mois et classes de température |
+
+</div>
+
+> Les graphiques sont générés par les notebooks R Markdown et sont disponibles en meilleure résolution dans les dossiers `figure/`.
+
+## 🧭 Les trois analyses
+
+<table>
+<tr>
+<td width="33%" valign="top">
+
+### 01 · Univariée
+
+**Que contient le jeu de données ?**
+
+Distributions, statistiques descriptives, qualité des données, valeurs atypiques, visualisations et normalisation.
+
+**À ouvrir**
+
+- [Notebook R Markdown](Analyse_Univariee/Analyse_Univariee_Feux_Maroc.Rmd)
+- [Version HTML](Analyse_Univariee/Analyse_Univariee_Feux_Maroc.html)
+- [Guide de l’analyse](Analyse_Univariee/LISEZMOI_R.md)
+
+</td>
+<td width="33%" valign="top">
+
+### 02 · Bivariée
+
+**Comment deux variables évoluent-elles ensemble ?**
+
+Corrélations, comparaisons entre groupes, tests d’association, régression et interprétation des relations observées.
+
+**À ouvrir**
+
+- [Notebook R Markdown](Analyse_Bivariee/Analyse_Bivariee_Feux_Maroc.Rmd)
+- [Rapport PDF](Analyse_Bivariee/Rapport_Analyse_Bivariee_Feux_Maroc.pdf)
+- [Guide de l’analyse](Analyse_Bivariee/LISEZMOI.md)
+
+</td>
+<td width="33%" valign="top">
+
+### 03 · Multivariée
+
+**Quels profils apparaissent quand on étudie plusieurs variables ?**
+
+AFC et ACM pour les variables qualitatives, ACP pour les variables numériques, avec plans factoriels et indicateurs d’interprétation.
+
+**À ouvrir**
+
+- [Notebook R Markdown](Analyse_Multivariee/Analyse_Multivariee_Feux_Maroc.Rmd)
+- [Rapport PDF](Analyse_Multivariee/Analyse_Multivariee_Feux_Maroc.pdf)
+- [Guide de l’analyse](Analyse_Multivariee/LISEZMOI.md)
+
+</td>
+</tr>
+</table>
+
+## 🛠️ Démarrage rapide
 
 ### Prérequis
 
-- R et RStudio
-- `rmarkdown` et `knitr` pour compiler les notebooks
-- Une distribution LaTeX compatible avec XeLaTeX pour produire les rapports PDF
+- [R](https://cran.r-project.org/) et [RStudio](https://posit.co/download/rstudio-desktop/)
+- Les packages requis par le notebook choisi, indiqués au début du fichier `.Rmd` ou dans son guide
+- XeLaTeX si vous souhaitez reconstruire un rapport PDF
 
-Les notebooks utilisent aussi certains packages d’analyse. Leurs noms et les instructions d’installation figurent au début de chaque fichier `.Rmd` ou dans le fichier `LISEZMOI.md` du dossier concerné.
+### Exécuter une analyse
 
-### Ouvrir un livrable
+1. Clonez le dépôt et ouvrez le dossier de l’analyse choisie.
+2. Ouvrez son fichier `.Rmd` dans RStudio.
+3. Cliquez sur **Knit** pour générer le rapport dans un format proposé par le notebook.
+4. Pour consulter les résultats sans installer R, ouvrez les fichiers HTML ou PDF déjà présents.
 
-1. Choisir l’un des trois dossiers d’analyse.
-2. Ouvrir son fichier `.Rmd` dans RStudio.
-3. Cliquer sur **Knit** et choisir le format HTML ou PDF proposé par le notebook.
-4. Pour lire les résultats sans exécuter le code, consulter le HTML ou le PDF déjà fourni lorsqu’il est disponible.
+Les fichiers CSV nécessaires sont fournis dans les dossiers d’analyse. Conservez le notebook et son CSV ensemble pour l’exécution.
 
-Les CSV nécessaires sont fournis dans les dossiers correspondants; les notebooks peuvent être exécutés sans chemin propre à un autre ordinateur. Les fichiers et détails propres à chaque étape sont décrits dans les `LISEZMOI*.md` des dossiers.
+## 📁 Structure
 
-## Données et interprétation
+```text
+.
+├── Analyse_Univariee/       # Distributions, qualité, graphiques et préparation
+├── Analyse_Bivariee/        # Relations entre deux variables et tests associés
+├── Analyse_Multivariee/     # AFC, ACM, ACP et plans factoriels
+├── .gitignore
+└── README.md
+```
 
-Le jeu préparé contient 22 788 observations et 17 variables. Il associe des observations de feu, des mesures météorologiques et des informations de position et de provenance. Les rapports décrivent les traitements et les variables utilisées.
+## Données
 
-Les résultats sont descriptifs et associatifs. Ils dépendent de la couverture des sources, de la préparation du jeu et, pour certaines méthodes, du regroupement des mesures en classes. Ils ne suffisent pas à établir une relation causale.
+Le jeu préparé rassemble des indicateurs de présence de feu, des mesures météorologiques et des coordonnées géographiques. Les sources comprennent notamment :
 
-## Sources
+- [NASA FIRMS — détections satellites](https://firms.modaps.eosdis.nasa.gov/country/)
+- [Open-Meteo — Historical Weather API](https://open-meteo.com/en/docs/historical-weather-api)
+- [geoBoundaries — limites administratives](https://www.geoboundaries.org/)
 
-- [NASA FIRMS](https://firms.modaps.eosdis.nasa.gov/country/)
-- [Open-Meteo Historical Weather API](https://open-meteo.com/en/docs/historical-weather-api)
-- [geoBoundaries](https://www.geoboundaries.org/)
+Les sources précises et les traitements sont documentés dans les guides et notebooks de chaque étape.
 
-Les références détaillées et les choix de préparation sont documentés dans les fichiers de chaque étape.
+## Interprétation et limites
+
+Les résultats décrivent les observations présentes dans le jeu préparé. La couverture des détections, l’appariement météorologique et le regroupement de certaines mesures en classes influencent les analyses. Une association statistique ou une proximité sur un plan factoriel ne démontre pas une causalité.
+
+---
+
+<div align="center">
+
+**Projet académique · Analyse des données · EMSI Marrakech**
+
+Si ce travail vous est utile, vous pouvez ⭐ le dépôt ou ouvrir une issue pour proposer une amélioration.
+
+</div>
