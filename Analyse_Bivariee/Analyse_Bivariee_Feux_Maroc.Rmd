@@ -1,0 +1,303 @@
+---
+title: "Analyse bivariée des feux de forêt au Maroc"
+subtitle: "Corrélations, régression linéaire, comparaisons de groupes et régression logistique — Chapitre 3"
+author: "Anouar Baoutoul, Adam Talibi et Ayoub Laghzaoui — 4IIR Groupe 4, EMSI Marrakech"
+date: "Module Analyse des données — Dr Zineb Bousbaa — 2026-2027"
+lang: fr-FR
+output:
+  html_document:
+    toc: true
+    toc_float: true
+    number_sections: true
+    theme: flatly
+    fig_caption: true
+  pdf_document:
+    toc: true
+    number_sections: true
+    latex_engine: xelatex
+    fig_caption: true
+geometry: margin=2.2cm
+mainfont: Arial
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE, warning = FALSE, message = FALSE,
+                      fig.align = "center", fig.width = 8, fig.height = 5,
+                      out.width = "90%", comment = NA)
+options(width = 110, scipen = 999, encoding = "UTF-8")
+try(Sys.setlocale("LC_CTYPE", "C.UTF-8"), silent = TRUE)
+BLEU <- "#2474B5"; ORANGE <- "#E67E22"; ROUGE <- "#B33A3A"; VERT <- "#246A73"
+```
+
+# Objectif et démarche
+
+Cette deuxième étape du projet de fin de module applique l'**analyse bivariée (Chapitre 3)** à notre jeu de données de prédiction des feux de forêt au Maroc (22 788 observations cellule × jour, 2018–2025 ; feux VIIRS/NASA FIRMS, météo Open-Meteo). Après avoir décrit chaque variable séparément (analyse univariée, Chapitre 2), nous étudions les **relations deux à deux**, selon la nature des variables :
+
+1. **Numérique × numérique** : nuages de points, corrélations de Pearson et de Spearman, régression linéaire simple avec diagnostics (§2) ;
+2. **Numérique × qualitative** : comparaisons de moyennes et de médianes selon le statut de feu (test t de Welch, test de Mann-Whitney, taille d'effet de Cohen) et selon le mois (ANOVA, Kruskal-Wallis) (§3) ;
+3. **Qualitative × qualitative** : tableaux de contingence et test du Khi-deux (§4, développé en détail à l'étape 3 multivariée) ;
+4. **Variable binaire à expliquer** : régressions logistiques simples du feu sur chaque facteur météo, avec odds ratios (§5).
+
+La question directrice reste celle du projet : **quelles conditions sont associées à la présence d'un feu, et avec quelle intensité ?** Avec 22 788 observations, presque tout devient « statistiquement significatif » : nous rapportons donc systématiquement l'**intensité** des relations (coefficient de corrélation, R², taille d'effet, odds ratio) en plus des p-values, et nous distinguons association et causalité.
+
+```{r donnees}
+fichier <- "dataset_feux_meteo_prepare.csv"  # dans le même dossier que le notebook
+donnees <- read.csv(fichier, stringsAsFactors = FALSE, check.names = FALSE,
+                    fileEncoding = "UTF-8-BOM")
+dim(donnees)
+donnees$feu_lab <- factor(donnees$feu, levels = c(0, 1),
+                          labels = c("Sans feu", "Avec feu"))
+mois_noms <- c("Janvier", "Février", "Mars", "Avril", "Mai", "Juin",
+               "Juillet", "Août", "Septembre", "Octobre", "Novembre", "Décembre")
+donnees$mois_lab <- factor(donnees$mois, levels = 1:12, labels = mois_noms)
+donnees$precipitation_log1p <- log1p(donnees$precipitation_sum)  # 77,9 % de zéros (cf. univariée)
+vars_num <- c("temperature_2m_max", "humidite_moy", "wind_speed_10m_max",
+              "precipitation_log1p", "lat_c", "lon_c",
+              "distance_grille_km", "jour_annee")
+summary(donnees[vars_num])
+```
+
+# Numérique × numérique : corrélations et régression
+
+## Matrice de corrélation
+
+Le coefficient de **Pearson** mesure la liaison linéaire entre deux variables numériques ; celui de **Spearman** (sur les rangs) mesure la liaison monotone et résiste aux valeurs extrêmes et aux distributions asymétriques — important ici pour les précipitations. Les précipitations sont transformées en `log(1+x)` pour la matrice de Pearson, comme décidé en analyse univariée.
+
+```{r correlations}
+mat_pearson <- cor(donnees[vars_num], method = "pearson")
+knitr::kable(round(mat_pearson, 3), row.names = TRUE,
+             caption = "Corrélations de Pearson entre variables numériques")
+paires <- list(c("temperature_2m_max", "humidite_moy"),
+               c("temperature_2m_max", "precipitation_sum"),
+               c("humidite_moy", "precipitation_sum"),
+               c("wind_speed_10m_max", "humidite_moy"),
+               c("temperature_2m_max", "wind_speed_10m_max"),
+               c("lat_c", "lon_c"),
+               c("jour_annee", "temperature_2m_max"))
+resume_cor <- do.call(rbind, lapply(paires, function(p) {
+  tp <- cor.test(donnees[[p[1]]], donnees[[p[2]]], method = "pearson")
+  ts <- suppressWarnings(cor.test(donnees[[p[1]]], donnees[[p[2]]], method = "spearman"))
+  data.frame(Couple = paste(p[1], "×", p[2]),
+             Pearson_r = unname(tp$estimate), p_Pearson = tp$p.value,
+             Spearman_rho = unname(ts$estimate), p_Spearman = ts$p.value,
+             row.names = NULL)
+}))
+knitr::kable(resume_cor, digits = 4,
+             caption = "Tests de corrélation de Pearson et de Spearman (couples clés)")
+```
+
+**Lecture.** La liaison météo la plus forte est **température × humidité : r = −0,55** (Spearman −0,54) : quand il fait chaud, l'air est sec. La pluie est négativement liée à la température (Spearman −0,38, plus fort que Pearson −0,27 car la pluie est très asymétrique) et positivement à l'humidité (Spearman +0,36). Le vent n'est pratiquement lié à rien (r = −0,02 avec l'humidité, Spearman non significatif). Côté géographie, latitude et longitude sont corrélées à +0,71 : les observations se concentrent le long d'une diagonale sud-ouest → nord-est (côte et massifs forestiers du nord). Le jour de l'année ne corrèle que faiblement avec la température (r = +0,24) car la relation saisonnière n'est pas linéaire : elle monte puis redescend, ce que le coefficient de Pearson ne peut pas capter — d'où l'ANOVA par mois du §3.
+
+## Nuages de points
+
+```{r nuages, fig.cap="Nuages de points des couples météo clés, colorés selon le statut de feu (échantillon de 3 000 observations pour la lisibilité).", fig.height=7}
+set.seed(42)
+ech <- donnees[sample(nrow(donnees), 3000), ]
+couleurs <- c(BLEU, ROUGE)[as.integer(ech$feu_lab)]
+par(mfrow = c(2, 2))
+plot(ech$temperature_2m_max, ech$humidite_moy, pch = 16, cex = 0.5,
+     col = adjustcolor(couleurs, alpha.f = 0.35),
+     xlab = "Température maximale (°C)", ylab = "Humidité moyenne (%)",
+     main = "Température × humidité")
+abline(lm(humidite_moy ~ temperature_2m_max, data = donnees), col = ROUGE, lwd = 2)
+plot(ech$temperature_2m_max, ech$precipitation_log1p, pch = 16, cex = 0.5,
+     col = adjustcolor(couleurs, alpha.f = 0.35),
+     xlab = "Température maximale (°C)", ylab = "Précipitations log(1+x)",
+     main = "Température × précipitations")
+plot(ech$humidite_moy, ech$precipitation_log1p, pch = 16, cex = 0.5,
+     col = adjustcolor(couleurs, alpha.f = 0.35),
+     xlab = "Humidité moyenne (%)", ylab = "Précipitations log(1+x)",
+     main = "Humidité × précipitations")
+plot(ech$wind_speed_10m_max, ech$humidite_moy, pch = 16, cex = 0.5,
+     col = adjustcolor(couleurs, alpha.f = 0.35),
+     xlab = "Vent maximal (km/h)", ylab = "Humidité moyenne (%)",
+     main = "Vent × humidité")
+par(mfrow = c(1, 1))
+legend("topright", legend = levels(ech$feu_lab), pch = 16,
+       col = c(BLEU, ROUGE), title = "Feu", bty = "n")
+```
+
+**Lecture.** Le nuage température × humidité montre une bande descendante nette, sans courbure marquée : la régression linéaire y a du sens. Les nuages avec les précipitations montrent la masse des jours sans pluie (log(1+0) = 0) en bas du graphique. Les points rouges (avec feu) se concentrent visiblement vers le coin chaud/sec du premier nuage, mais les deux couleurs restent mélangées partout : aucune variable seule ne sépare les feux des non-feux.
+
+## Régression linéaire simple : humidité en fonction de la température
+
+```{r regression}
+modele <- lm(humidite_moy ~ temperature_2m_max, data = donnees)
+summary(modele)
+confint(modele)
+cat("R² =", round(summary(modele)$r.squared, 3),
+    "| écart-type résiduel =", round(summary(modele)$sigma, 2), "% d'humidité\n")
+```
+
+```{r regression-diagnostics, fig.cap="Diagnostics de la régression humidité ~ température : résidus et normalité.", fig.height=4.5}
+par(mfrow = c(1, 2))
+plot(fitted(modele), residuals(modele), pch = 16, cex = 0.35,
+     col = adjustcolor(BLEU, alpha.f = 0.25),
+     xlab = "Valeurs ajustées (%)", ylab = "Résidus (%)",
+     main = "Résidus vs valeurs ajustées")
+abline(h = 0, col = ROUGE, lwd = 2)
+qqnorm(residuals(modele), pch = 16, cex = 0.35,
+       col = adjustcolor(BLEU, alpha.f = 0.25),
+       main = "QQ-plot des résidus")
+qqline(residuals(modele), col = ROUGE, lwd = 2)
+par(mfrow = c(1, 1))
+```
+
+**Interprétation.** L'équation ajustée est **humidité = 100,8 − 1,46 × température** : chaque degré supplémentaire est associé en moyenne à **1,46 point d'humidité en moins** (intervalle de confiance à 95 % : [−1,49 ; −1,43], p < 0,001). Le R² vaut 0,30 : la température explique 30 % de la variance de l'humidité, ce qui est cohérent avec r = −0,55 (R² = r²). L'écart-type résiduel reste élevé (15,5 points) : la prédiction individuelle est imprécise. Les résidus sont centrés sans structure en entonnoir marquée ; le QQ-plot montre des queues un peu plus lourdes que la normale aux extrêmes, acceptable vu l'effectif. Cette relation est descriptive : température et humidité sont deux manifestations du même état atmosphérique, pas une cause et son effet.
+
+# Numérique × qualitative : comparaisons de groupes
+
+## Conditions météo selon le statut de feu
+
+Pour chaque variable numérique, on compare les observations avec et sans feu : moyennes et médianes par groupe, **test t de Welch** (comparaison de moyennes sans supposer des variances égales), **test de Mann-Whitney** (comparaison de distributions sur les rangs, robuste à l'asymétrie) et **d de Cohen** (écart de moyennes en écarts-types : 0,2 = petit, 0,5 = moyen, 0,8 = grand).
+
+```{r groupes-feu}
+vars_comp <- c("temperature_2m_max", "humidite_moy", "wind_speed_10m_max",
+               "precipitation_sum", "lat_c", "lon_c", "distance_grille_km")
+cohen_d <- function(x, g) {
+  x0 <- x[g == "Sans feu"]; x1 <- x[g == "Avec feu"]
+  sp <- sqrt(((length(x0) - 1) * var(x0) + (length(x1) - 1) * var(x1)) /
+             (length(x0) + length(x1) - 2))
+  (mean(x1) - mean(x0)) / sp
+}
+resume_groupes <- do.call(rbind, lapply(vars_comp, function(v) {
+  x <- donnees[[v]]; g <- donnees$feu_lab
+  tt <- t.test(x ~ g)  # Welch par défaut
+  mw <- suppressWarnings(wilcox.test(x ~ g))
+  data.frame(Variable = v,
+             Moyenne_sans = mean(x[g == "Sans feu"]),
+             Moyenne_avec = mean(x[g == "Avec feu"]),
+             Mediane_sans = median(x[g == "Sans feu"]),
+             Mediane_avec = median(x[g == "Avec feu"]),
+             t_Welch = unname(tt$statistic), p_t = tt$p.value,
+             p_MannWhitney = mw$p.value,
+             Cohen_d = cohen_d(x, g),
+             row.names = NULL)
+}))
+knitr::kable(resume_groupes, digits = 4,
+             caption = "Variables numériques selon le statut de feu : moyennes, médianes, tests et taille d'effet")
+```
+
+```{r boxplots-feu, fig.cap="Distributions des variables météo selon le statut de feu.", fig.height=7}
+par(mfrow = c(2, 2))
+for (v in c("temperature_2m_max", "humidite_moy", "wind_speed_10m_max", "precipitation_log1p")) {
+  boxplot(donnees[[v]] ~ donnees$feu_lab, col = c(BLEU, ROUGE),
+          main = v, xlab = "", ylab = v)
+}
+par(mfrow = c(1, 1))
+```
+
+**Interprétation.** Les journées avec feu sont en moyenne **plus chaudes** (26,4 °C contre 25,5 °C, d = +0,13), **plus sèches** (humidité 60,4 % contre 64,5 %, d = −0,22) et **beaucoup moins pluvieuses** (0,28 mm contre 1,11 mm en moyenne, d = −0,24 ; les médianes sont à 0 dans les deux groupes car la majorité des jours sont sans pluie — c'est la proportion de jours de pluie qui diffère, cf. §4). Ces trois écarts sont très significatifs (p < 0,001 aux deux tests) mais les tailles d'effet restent **petites** : les distributions se recouvrent largement, comme le montrent les boîtes à moustaches. En revanche, le **vent ne diffère pas** selon le feu (16,9 contre 16,8 km/h, p = 0,41, d = 0,01), pas plus que la latitude, la longitude ou la distance à la grille : la géographie des cellules ne distingue pas les feux dans ce jeu, seule la météo du jour le fait, modérément.
+
+## Température selon le mois : ANOVA
+
+```{r anova-mois}
+resume_mois <- aggregate(temperature_2m_max ~ mois_lab, data = donnees,
+                         function(x) c(moyenne = mean(x), mediane = median(x),
+                                       ecart_type = sd(x), n = length(x)))
+knitr::kable(data.frame(Mois = resume_mois$mois_lab,
+                        round(resume_mois$temperature_2m_max, 2)),
+             caption = "Température maximale selon le mois")
+modele_anova <- aov(temperature_2m_max ~ mois_lab, data = donnees)
+summary(modele_anova)
+ss <- summary(modele_anova)[[1]][["Sum Sq"]]
+cat("eta² =", round(ss[1] / sum(ss), 3),
+    "(part de variance de la température expliquée par le mois)\n")
+kruskal.test(temperature_2m_max ~ mois_lab, data = donnees)
+```
+
+```{r boxplot-mois, fig.cap="Température maximale selon le mois.", fig.height=5}
+boxplot(temperature_2m_max ~ mois_lab, data = donnees, col = ORANGE,
+        las = 2, xlab = "", ylab = "Température maximale (°C)",
+        main = "Température selon le mois")
+```
+
+**Interprétation.** La température moyenne mensuelle va de 18,0 °C en janvier à 33,3 °C en août. L'ANOVA est écrasante (F = 2 158, p < 0,001) avec **η² = 0,51** : le mois explique à lui seul 51 % de la variance de la température. Le test de Kruskal-Wallis, qui ne suppose pas la normalité, confirme (p < 0,001). C'est la saisonnalité déjà visualisée par l'AFC de l'étape 3, ici quantifiée en analyse bivariée. À rapprocher du résultat de l'étape 3 : le taux de feu, lui, ne varie pas selon le mois dans ce jeu (échantillonnage équilibré) — la saisonnalité est dans la météo, pas dans la proportion de feux de l'échantillon.
+
+# Qualitative × qualitative : contingence et Khi-deux
+
+Le croisement de deux variables qualitatives relève du tableau de contingence et du test du Khi-deux, développés en détail à l'étape 3 (analyse multivariée). Nous en rappelons ici le résultat central pour la problématique, avec les classes météo construites à cette occasion.
+
+```{r contingence}
+donnees$pluie_classe <- factor(ifelse(donnees$precipitation_sum == 0, "Nulle", "Présente"),
+                               levels = c("Nulle", "Présente"))
+tab <- table(donnees$feu_lab, donnees$pluie_classe,
+             dnn = c("Présence de feu", "Précipitations"))
+knitr::kable(addmargins(tab), caption = "Effectifs : feu × précipitations")
+knitr::kable(round(100 * prop.table(tab, 2), 1),
+             caption = "Profils colonnes (%) : feu × précipitations")
+test <- chisq.test(tab, correct = FALSE)
+test
+cat("V de Cramér =", round(sqrt(unname(test$statistic) / sum(tab)), 3), "\n")
+```
+
+**Interprétation.** Le taux de feu passe de **38,9 % les jours sans pluie à 22,2 % les jours de pluie** (χ² = 479,3, p < 0,001, V de Cramér = 0,145) : c'est l'association catégorielle la plus forte du jeu. L'étape 3 montre de même l'association avec l'humidité (V = 0,083) et la température en classes (V = 0,067), l'absence d'association avec le vent et avec le mois.
+
+# Régression logistique simple du feu
+
+La variable à expliquer du projet est binaire : la **régression logistique simple** modélise la probabilité de feu en fonction d'un facteur à la fois. Le coefficient exponentié est l'**odds ratio** (OR) : par unité supplémentaire du facteur, la cote (odds) du feu est multipliée par l'OR.
+
+```{r logistique}
+facteurs <- c("temperature_2m_max", "humidite_moy", "wind_speed_10m_max")
+resume_logit <- do.call(rbind, lapply(facteurs, function(v) {
+  m <- glm(donnees$feu ~ donnees[[v]], family = binomial)
+  co <- summary(m)$coefficients[2, ]
+  data.frame(Facteur = v, Coefficient = co["Estimate"],
+             Odds_ratio = exp(co["Estimate"]),
+             IC95_bas = exp(co["Estimate"] - 1.96 * co["Std. Error"]),
+             IC95_haut = exp(co["Estimate"] + 1.96 * co["Std. Error"]),
+             p_value = co["Pr(>|z|)"], AIC = AIC(m), row.names = NULL)
+}))
+donnees$pluie_bin <- as.integer(donnees$precipitation_sum > 0)
+m_pluie <- glm(feu ~ pluie_bin, data = donnees, family = binomial)
+co <- summary(m_pluie)$coefficients[2, ]
+resume_logit <- rbind(resume_logit, data.frame(
+  Facteur = "pluie (oui/non)", Coefficient = co["Estimate"],
+  Odds_ratio = exp(co["Estimate"]),
+  IC95_bas = exp(co["Estimate"] - 1.96 * co["Std. Error"]),
+  IC95_haut = exp(co["Estimate"] + 1.96 * co["Std. Error"]),
+  p_value = co["Pr(>|z|)"], AIC = AIC(m_pluie), row.names = NULL))
+knitr::kable(resume_logit, digits = 4,
+             caption = "Régressions logistiques simples du feu : odds ratios et intervalles de confiance à 95 %")
+```
+
+```{r logistique-courbes, fig.cap="Probabilité de feu ajustée par les régressions logistiques simples (température et humidité), avec taux observés par décile.", fig.height=5}
+par(mfrow = c(1, 2))
+for (v in c("temperature_2m_max", "humidite_moy")) {
+  df <- data.frame(feu = donnees$feu, x = donnees[[v]])
+  m <- glm(feu ~ x, data = df, family = binomial)
+  grille <- data.frame(x = seq(min(donnees[[v]]), max(donnees[[v]]), length.out = 200))
+  # taux observés par décile
+  deciles <- cut(donnees[[v]], breaks = quantile(donnees[[v]], probs = seq(0, 1, 0.1)),
+                 include.lowest = TRUE)
+  taux <- tapply(donnees$feu, deciles, mean)
+  centres <- tapply(donnees[[v]], deciles, mean)
+  plot(grille$x, predict(m, newdata = grille, type = "response"),
+       type = "l", col = ROUGE, lwd = 2, ylim = c(0.15, 0.5),
+       xlab = v, ylab = "Probabilité de feu",
+       main = paste("Feu ~", v))
+  points(centres, taux, pch = 19, col = BLEU)
+}
+par(mfrow = c(1, 1))
+```
+
+**Interprétation.** Chaque degré supplémentaire multiplie la cote du feu par environ 1,02 (OR par °C), chaque point d'humidité supplémentaire la multiplie par environ 0,99, et un jour de pluie la divise par plus de deux (OR ≈ 0,45) ; le vent n'a aucun effet significatif. Les courbes ajustées suivent bien les taux observés par décile : le taux de feu monte de 25 % dans le décile le plus froid à environ 37–38 % au-delà, avec un **effet de seuil** plutôt qu'une croissance continue — la courbe logistique lisse ce seuil. Pour l'humidité, la décroissance est régulière, de 41,6 % dans le décile le plus sec à 22,2 % dans le plus humide. Ces modèles à un facteur restent descriptifs et leurs AIC sont proches : aucun facteur seul ne prédit bien le feu, ce qui justifie le modèle multivarié de l'étape suivante du projet.
+
+# Conclusion
+
+**Ce que l'analyse bivariée établit, couple par couple :**
+
+1. **Météo × météo** : température et humidité sont fortement et négativement liées (r = −0,55 ; régression humidité = 100,8 − 1,46 × température, R² = 0,30). La pluie est associée au froid et à l'humidité (Spearman −0,38 et +0,36). Le vent est quasi indépendant des autres variables météo.
+2. **Météo × feu** : les journées avec feu sont plus chaudes (+0,9 °C), plus sèches (−4,1 points d'humidité) et beaucoup moins pluvieuses (0,28 contre 1,11 mm), avec des tailles d'effet petites (d de 0,13 à 0,24) mais très significatives. Le vent, la latitude, la longitude et la distance à la grille ne diffèrent pas selon le feu.
+3. **Saisonnalité** : le mois explique 51 % de la variance de la température (ANOVA, η² = 0,51), de 18,0 °C en janvier à 33,3 °C en août — alors que le taux de feu mensuel est constant par construction de l'échantillon (étape 3).
+4. **Qualitatif × qualitatif** : l'absence de pluie est le facteur catégoriel le plus associé au feu (38,9 % contre 22,2 %, V = 0,145).
+5. **Logistique simple** : OR ≈ 1,02 par °C, ≈ 0,99 par point d'humidité, ≈ 0,45 pour un jour de pluie, aucun effet du vent ; effet de seuil autour de 20 °C visible sur les taux par décile.
+
+**Limites.** Associations descriptives sans portée causale ; observations non indépendantes (cellules répétées) ; taux de feu équilibré par construction, qui interdit de conclure sur la saisonnalité réelle des feux ; relations deux à deux qui ne tiennent pas compte des confusions (température, humidité et pluie sont liées entre elles) — c'est l'objet de l'analyse multivariée (étape 3) puis de la modélisation prédictive.
+
+# Reproductibilité
+
+```{r session}
+cat("R :", as.character(getRversion()), "\n")
+print(sessionInfo())
+```

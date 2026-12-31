@@ -1,0 +1,668 @@
+---
+title: "Analyse univariée — Prédiction des feux de forêt au Maroc"
+author: "Anouar Baoutoul, Adam Talibi et Ayoub Laghzaoui — 4IIR Groupe 4, EMSI Marrakech"
+date: "Module Analyse des données — Dr Zineb Bousbaa — 2026-2027"
+output:
+  html_document:
+    toc: true
+    toc_float: true
+    number_sections: true
+    theme: flatly
+    fig_width: 9
+    fig_height: 4.2
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE, warning = FALSE, message = FALSE, comment = NA)
+options(encoding = "UTF-8", scipen = 999)
+try(Sys.setlocale("LC_CTYPE", "C.UTF-8"), silent = TRUE)
+set.seed(42)
+BLEU <- "#2474B5"; ORANGE <- "#E67E22"; GRIS <- "#7F8C8D"
+```
+
+Ce notebook R étudie **chaque variable explicative séparément** (analyse univariée) du jeu de données du projet de prédiction des feux de forêt au Maroc : 22 788 observations (cellule géographique × jour, 2018–2025), feux détectés par satellite (NASA FIRMS / VIIRS) et météo journalière (Open-Meteo). La variable à expliquer est `feu` (1 = feu détecté, 0 = pas de feu) ; toutes les autres variables mesurées sont les variables explicatives.
+
+**Plan — correspondance avec les questions demandées :** 1. Mesures statistiques (§1) · 2. Interprétation (§2) · 3. Valeurs manquantes (§3) · 4. Valeurs aberrantes — a. transformer, b. supprimer, c. justifier (§4) · 5. Normalisation (§5) · 6. Visualisations et distributions des fréquences (§6).
+
+**Méthode.** Les définitions et les seuils suivent le cours du Chapitre 2 : fréquences absolues/relatives et mode pour les variables qualitatives ; moyenne, médiane, quantiles, variance, écart-type, étendue et IQR pour les variables numériques ; détection des valeurs aberrantes par la règle de Tukey ($1{,}5 \times IQR$) ; lecture de la symétrie par le coefficient d'asymétrie (*skewness*) et de l'aplatissement par le *kurtosis* ; choix de la normalisation selon ces deux indices. Le notebook n'utilise que R de base (aucun package supplémentaire) : il se lance dans RStudio avec le bouton **Knit**, le fichier `dataset_feux_meteo_prepare.csv` étant dans le même dossier.
+
+# Contexte et données
+
+- **Population étudiée :** les journées-cellules du territoire marocain entre le 1er janvier 2018 et le 31 décembre 2025.
+- **Individu (unité statistique) :** une observation = une cellule géographique (maille de 0,1° × 0,1°) à une date donnée.
+- **Variable à expliquer $Y$ :** `feu` — présence d'un feu détecté par le satellite VIIRS (NASA FIRMS) dans la cellule ce jour-là.
+- **Variables explicatives $X$ :** position géographique, calendrier (mois, jour de l'année) et météo du jour (température maximale, précipitations, vent maximal, humidité moyenne), plus deux variables techniques de qualité (origine de la météo, statut géographique de la cellule).
+
+Sources : NASA FIRMS (détections de feux VIIRS) — https://firms.modaps.eosdis.nasa.gov/country/ · Open-Meteo, API météo historique — https://open-meteo.com/en/docs/historical-weather-api
+
+```{r chargement}
+d <- read.csv("dataset_feux_meteo_prepare.csv", fileEncoding = "UTF-8-BOM", check.names = FALSE)
+cat("Dimensions :", nrow(d), "observations x", ncol(d), "variables\n")
+head(d, 3)
+```
+
+```{r typologie}
+typologie <- data.frame(
+  Variable = c("id_observation", "feu", "lat_c", "lon_c", "acq_date", "date", "mois", "jour_annee",
+               "temperature_2m_max", "precipitation_sum", "wind_speed_10m_max", "humidite_moy",
+               "lat_grille", "lon_grille", "distance_grille_km", "origine_meteo", "statut_geo"),
+  Role = c("Identifiant", "À expliquer", rep("Explicative", 15)),
+  Type = c("—", "Qualitative nominale", "Quantitative continue", "Quantitative continue", "Date", "Date",
+           "Qualitative ordinale", "Quantitative discrète", rep("Quantitative continue", 7),
+           "Qualitative nominale", "Qualitative nominale"),
+  Echelle = c("—", "Nominale", "Rapport", "Rapport", "Intervalle", "Intervalle", "Ordinale", "Rapport",
+              "Intervalle", "Rapport", "Rapport", "Rapport", "Rapport", "Rapport", "Rapport",
+              "Nominale", "Nominale"),
+  Signification = c("Numéro de ligne, exclu de l'analyse", "1 = feu détecté, 0 = pas de feu",
+                    "Latitude du centre de cellule (degrés)", "Longitude du centre de cellule (degrés)",
+                    "Date d'acquisition satellite", "Date de la météo (identique à acq_date)",
+                    "Mois de l'année, 1 à 12 (cyclique)", "Jour de l'année, 1 à 366 (cyclique)",
+                    "Température maximale à 2 m (°C)", "Précipitations du jour (mm)",
+                    "Vent maximal à 10 m (km/h)", "Humidité relative moyenne (%)",
+                    "Latitude du point de grille météo le plus proche",
+                    "Longitude du point de grille météo le plus proche",
+                    "Distance cellule - point de grille (km)",
+                    "Météo présente au fichier initial ou récupérée (Open-Meteo)",
+                    "Centre de cellule dans le contour du Maroc ou en limite"),
+  check.names = FALSE)
+knitr::kable(typologie, caption = "Typologie des variables : rôle, type statistique et échelle de mesure")
+```
+
+```{r inventaire}
+inventaire <- data.frame(
+  Variable = names(d),
+  Effectif = sapply(d, length),
+  Manquantes = sapply(d, function(x) sum(is.na(x))),
+  Distinctes = sapply(d, function(x) length(unique(x))))
+knitr::kable(inventaire, caption = "Inventaire : effectif, valeurs manquantes et valeurs distinctes")
+```
+
+```{r coherence}
+cat("Période :", min(d$acq_date), "->", max(d$acq_date), "\n")
+cat("acq_date identique à date pour", sum(d$acq_date == d$date), "/", nrow(d), "lignes\n")
+cat("Total de valeurs manquantes :", sum(is.na(d)), "\n\n")
+print(table(factor(d$feu, levels = c(0, 1), labels = c("Sans feu (0)", "Avec feu (1)"))))
+cat("Part des jours avec feu :", sprintf("%.1f %%", 100 * mean(d$feu)), "\n")
+```
+
+**Lecture de l'inventaire.** Le fichier compte 22 788 observations et 17 variables, **sans aucune valeur manquante** (le traitement des manquants est détaillé au §3 : la météo absente du fichier initial a été récupérée en amont auprès d'Open-Meteo). Les colonnes `acq_date` et `date` portent exactement les mêmes valeurs (date du feu = date de la météo associée) : cette redondance est conservée pour la traçabilité, mais une seule des deux suffit à l'analyse temporelle. L'identifiant `id_observation` n'est pas une variable explicative. La variable cible est modérément déséquilibrée : 64,8 % de jours sans feu contre 35,2 % avec feu — un déséquilibre à garder en tête pour la modélisation (Chapitre 3 et projet), sans être extrême.
+
+On retient donc comme variables explicatives : 10 variables numériques (`lat_c`, `lon_c`, `jour_annee`, `temperature_2m_max`, `precipitation_sum`, `wind_speed_10m_max`, `humidite_moy`, `lat_grille`, `lon_grille`, `distance_grille_km`), 3 variables qualitatives (`mois`, `origine_meteo`, `statut_geo`) et la date (`acq_date`, étudiée par année et par mois).
+
+# Mesures statistiques de chaque variable explicative
+
+**Rappels du cours.** Pour une variable numérique : la **moyenne** $\bar{x} = \frac{1}{n}\sum x_i$ (tendance centrale, sensible aux valeurs extrêmes), la **médiane** (valeur qui partage la population en deux moitiés, robuste), le **mode** (valeur la plus fréquente), la **variance** $s^2 = \frac{1}{n-1}\sum (x_i-\bar{x})^2$ et l'**écart-type** $s$ (dispersion), l'**étendue** $\max-\min$, les **quantiles** (Q1 = 25e percentile, Q3 = 75e) et l'**écart interquartile** $IQR = Q3-Q1$. La forme de la distribution est lue par le coefficient d'**asymétrie** (*skewness*) et l'excès de **kurtosis** (aplatissement par rapport à la loi normale, 0 pour une gaussienne). Pour une variable qualitative : **fréquences absolues** (effectifs), **fréquences relatives** (proportions) et **mode**.
+
+```{r fonctions-stats}
+NUMS <- c("lat_c", "lon_c", "jour_annee", "temperature_2m_max", "precipitation_sum",
+          "wind_speed_10m_max", "humidite_moy", "lat_grille", "lon_grille", "distance_grille_km")
+CATS <- c("mois", "origine_meteo", "statut_geo")
+
+asymetrie <- function(x) {  # coefficient de Fisher ajusté (comme le script R d'origine)
+  n <- length(x); n / ((n - 1) * (n - 2)) * sum(((x - mean(x)) / sd(x))^3)
+}
+kurtosis_exces <- function(x) {  # excès de kurtosis ajusté (0 pour une loi normale)
+  n <- length(x); z <- (x - mean(x)) / sd(x)
+  n * (n + 1) / ((n - 1) * (n - 2) * (n - 3)) * sum(z^4) - 3 * (n - 1)^2 / ((n - 2) * (n - 3))
+}
+
+stats_numeriques <- function(x) {
+  q <- quantile(x, c(.25, .5, .75), type = 7); iqr <- q[3] - q[1]
+  freq <- table(x); modes <- names(freq)[freq == max(freq)]
+  data.frame(
+    n = length(x), Moyenne = mean(x), Mediane = median(x),
+    Modes = paste(head(modes, 3), collapse = " ; "), Nb_modes = length(modes),
+    Variance = var(x), Ecart_type = sd(x),
+    Min = min(x), Q1 = q[1], Q3 = q[3], Max = max(x),
+    Etendue = diff(range(x)), IQR = iqr,
+    Asymetrie = asymetrie(x), Kurtosis = kurtosis_exces(x),
+    Borne_inf = q[1] - 1.5 * iqr, Borne_sup = q[3] + 1.5 * iqr,
+    Nb_aberrantes = sum(x < q[1] - 1.5 * iqr | x > q[3] + 1.5 * iqr),
+    row.names = NULL, check.names = FALSE)
+}
+
+tableau_num <- do.call(rbind, lapply(NUMS, function(v) cbind(Variable = v, stats_numeriques(d[[v]]))))
+knitr::kable(tableau_num, digits = 3, caption = "Mesures statistiques des variables numériques explicatives")
+```
+
+```{r percentiles}
+percentiles <- t(sapply(d[NUMS], function(x) quantile(x, c(.05, .10, .25, .50, .75, .90, .95), type = 7)))
+colnames(percentiles) <- c("P5", "P10", "Q1 (P25)", "Médiane (P50)", "Q3 (P75)", "P90", "P95")
+knitr::kable(percentiles, digits = 3, caption = "Indices de position : percentiles (cours §II-2-2)")
+```
+
+```{r frequences}
+table_frequences <- function(s, nom) {
+  eff <- table(s)
+  t <- data.frame(Modalite = names(eff), Effectif = as.integer(eff))
+  t$Frequence_pct <- round(100 * t$Effectif / sum(t$Effectif), 2)
+  t$Cumulee_pct <- round(cumsum(t$Frequence_pct), 2)
+  knitr::kable(t, caption = paste("Fréquences de", nom))
+}
+
+for (v in CATS) print(table_frequences(d[[v]], v))
+print(table_frequences(substr(d$acq_date, 1, 4), "acq_date (année)"))
+```
+
+# Interprétation des mesures
+
+**Grille de lecture du cours.** Asymétrie : $|\text{skew}| \le 0{,}5$ → distribution quasi-symétrique (moyenne ≈ médiane) ; $\text{skew} > 0{,}5$ → asymétrie positive (queue vers les grandes valeurs, moyenne > médiane) ; $\text{skew} < -0{,}5$ → asymétrie négative (queue vers les petites valeurs, moyenne < médiane). Kurtosis (excès) : $\approx 0$ → mésokurtique (proche de la normale) ; $> 0$ → leptokurtique (pic marqué et queues lourdes, valeurs extrêmes fréquentes) ; $< 0$ → platykurtique (distribution étalée).
+
+```{r interpretation}
+classe_symetrie <- function(sk) ifelse(abs(sk) <= 0.5, "Quasi-symétrique",
+  ifelse(sk > 0.5, "Asymétrie positive (queue à droite)", "Asymétrie négative (queue à gauche)"))
+classe_kurtosis <- function(ku) ifelse(abs(ku) <= 0.5, "Mésokurtique (≈ normale)",
+  ifelse(ku > 0.5, "Leptokurtique (queues lourdes)", "Platykurtique (étalée)"))
+
+interpretation <- data.frame(
+  Variable = tableau_num$Variable,
+  Asymetrie = round(tableau_num$Asymetrie, 3),
+  Forme = classe_symetrie(tableau_num$Asymetrie),
+  Kurtosis = round(tableau_num$Kurtosis, 3),
+  Aplatissement = classe_kurtosis(tableau_num$Kurtosis),
+  Moyenne_moins_mediane = round(tableau_num$Moyenne - tableau_num$Mediane, 3))
+knitr::kable(interpretation, caption = "Lecture de la forme des distributions (seuils du cours)")
+```
+
+```{r modalites}
+for (v in c(CATS, "feu")) {
+  freq <- sort(100 * prop.table(table(d[[v]])), decreasing = TRUE)
+  cat(sprintf("%-16s dominante : %s (%.1f %%)   |   plus rare : %s (%.1f %%)\n",
+              v, names(freq)[1], freq[1], names(freq)[length(freq)], freq[length(freq)]))
+}
+```
+
+## Interprétation variable par variable
+
+**Température maximale (`temperature_2m_max`, °C).** Distribution **quasi-symétrique** (asymétrie 0,12) et légèrement platykurtique (kurtosis −0,17) : moyenne 25,80 °C et médiane 25,70 °C sont confondues, comme attendu pour une distribution proche de la normale. La **catégorie étudiée dominante** est la tranche 20–30 °C (50,9 % des observations : 25,0 % entre 20 et 25 °C, 25,9 % entre 25 et 30 °C) ; les catégories rares sont le froid (< 10 °C, 0,9 %) et la forte chaleur (> 40 °C, 2,4 %, maximum 48 °C). 90 % des journées restent sous 35 °C (P90).
+
+**Précipitations (`precipitation_sum`, mm).** Distribution **très asymétrique à droite** (asymétrie 7,95) et fortement leptokurtique (kurtosis 87,9) : c'est une variable « à masse en zéro ». La modalité dominante est **0 mm (77,9 % des jours sans pluie)** ; la médiane vaut donc 0 et la moyenne (0,82 mm) ne décrit pas une journée typique. Parmi les seuls jours de pluie (22,1 %), la médiane est de 1,0 mm, P99 = 31,1 mm et le maximum atteint 69,5 mm : les pluies fortes sont rares mais réelles (épisodes méditerranéens). Cette variable demande un traitement spécifique (§4).
+
+**Vent maximal (`wind_speed_10m_max`, km/h).** Asymétrie positive nette (1,14) et leptokurtique (2,36) : moyenne 16,82 > médiane 15,90 km/h. La catégorie dominante est 10–20 km/h (67,2 %) ; les vents > 30 km/h sont rares (3,4 %, maximum 56,3 km/h) — des journées de tempête réelles, potentiellement importantes pour la propagation des feux.
+
+**Humidité moyenne (`humidite_moy`, %).** Asymétrie négative modérée (−0,68) : moyenne 63,1 % < médiane 67,4 %, la queue s'étire vers les journées sèches. Catégorie dominante : 50–85 % (68,0 %). La catégorie rare est l'air très sec (< 30 %, 7,0 % des observations, minimum 7,7 %) — précisément les conditions favorables aux feux : ces valeurs basses sont informatives, pas des erreurs.
+
+**Latitude (`lat_c`) et longitude (`lon_c`).** La latitude est asymétrique à gauche (−0,78) : les observations se concentrent au **nord du Maroc** (47,6 % à 34° ou plus ; mode 35,0° avec 5,4 % des observations ; 54,5 % entre 33° et 35°), là où se trouvent les zones forestières du Rif et du Moyen Atlas. La longitude est quasi-symétrique (0,03). Les coordonnées de grille (`lat_grille`, `lon_grille`) suivent les mêmes distributions (écart maximal de 0,10° en latitude et 0,13° en longitude avec les centres de cellule).
+
+**Jour de l'année (`jour_annee`).** Distribution **quasi-uniforme** (kurtosis −1,06, typique d'une loi uniforme) : l'échantillon couvre toute l'année, avec 14 à 112 observations par jour calendaire (moyenne 62,3). Le mode est le jour 286 (mi-octobre). Moyenne 193,7 et médiane 204 : léger décalage dû aux mois d'automne plus fournis.
+
+**Mois (`mois`).** Modalité dominante : **octobre (12,6 %)**, suivie de septembre (11,3 %) ; modalités rares : décembre (5,5 %) et mars (6,3 %). Point important : le taux de feu est **constant d'un mois à l'autre (≈ 35 %)** alors que les effectifs mensuels varient du simple au double — le jeu de données a été construit avec un ratio feu/sans-feu fixe par mois. Les effectifs par mois décrivent donc le **plan d'échantillonnage**, pas la saisonnalité réelle des feux ; toute lecture « les feux culminent en octobre » serait fausse ici.
+
+**Origine de la météo (`origine_meteo`).** Modalité dominante : `recuperee_open_meteo` (92,6 %) — la grande majorité des lignes a vu sa météo reconstruite par Open-Meteo ; modalité rare : `presente_dans_fichier_initial` (7,4 %). Le taux de feu est quasi identique dans les deux groupes (34,8 % contre 35,3 %) : la récupération n'a pas introduit de biais visible sur la cible.
+
+**Statut géographique (`statut_geo`).** Modalité dominante : `centre_dans_contour` (97,5 %) ; modalité rare : `limite_a_verifier` (2,5 %, 569 observations) — des cellules en bordure du territoire, dont la distance au point de grille météo est en moyenne plus grande (5,16 km contre 3,87 km). Cette modalité rare porte une information de qualité géographique : elle est conservée plutôt que regroupée (voir §5).
+
+**Distance à la grille (`distance_grille_km`).** Asymétrie positive (0,85), leptokurtique (2,21) : médiane 3,68 km, mais 2,2 % des observations dépassent 8,27 km (maximum 12,47 km). C'est une variable technique de qualité d'appariement météo : ses grandes valeurs signalent des cellules mal couvertes par la grille (notamment en bordure).
+
+**Date (`acq_date`).** Les 8 années 2018–2025 sont représentées de façon assez homogène (2 374 à 3 322 observations par an, soit 10,4 % à 14,6 %) : pas d'année dominante ni rare, la couverture temporelle est régulière.
+
+# Gestion des valeurs manquantes
+
+**Constat.** Le fichier préparé ne contient **aucune valeur manquante** (vérifié au §0 : 0 manquante sur les 17 variables). Ce résultat n'est pas un hasard : lors de la préparation du jeu de données, la météo absente du fichier initial a été **récupérée à la source** auprès de l'API historique Open-Meteo — c'est exactement ce que trace la variable `origine_meteo` (92,6 % de lignes « récupérées »). Récupérer la vraie valeur est la meilleure imputation possible : elle n'introduit aucune valeur artificielle.
+
+**Politique d'imputation retenue** (à appliquer si des manquants apparaissent, par exemple sur de nouvelles données), selon les règles du cours :
+
+| Type de variable | Méthode | Justification |
+|---|---|---|
+| Numérique quasi-symétrique, sans valeurs aberrantes | **Moyenne** | Conserve l'équilibre statistique de la variable |
+| Numérique asymétrique ou avec valeurs aberrantes | **Médiane** | Robuste aux valeurs extrêmes |
+| Numérique fortement corrélée à d'autres variables | **Régression linéaire** | Exploite l'information des variables liées |
+| Qualitative | **Mode** | Renforce la modalité déjà dominante, impact minimal sur la distribution |
+
+L'expérience contrôlée ci-dessous **valide** cette politique : on masque volontairement 5 % des valeurs (graine 42), on les impute par chaque méthode, puis on mesure l'erreur de reconstruction (RMSE et MAE). Les paramètres (médiane, coefficients de régression) sont estimés sur les seules données non masquées, comme on le ferait sur l'ensemble d'apprentissage.
+
+```{r audit-manquantes}
+audit <- data.frame(Variable = names(d),
+                    Manquantes = sapply(d, function(x) sum(is.na(x))),
+                    Manquantes_pct = round(100 * sapply(d, function(x) mean(is.na(x))), 2))
+cat("Total :", sum(is.na(d)), "valeurs manquantes\n")
+knitr::kable(audit, caption = "Audit des valeurs manquantes")
+```
+
+```{r masquage}
+rmse <- function(y, p) sqrt(mean((y - p)^2))
+mae  <- function(y, p) mean(abs(y - p))
+
+experience_masquage <- function(cible, formule, part = 0.05) {
+  set.seed(42)
+  idx_test <- sample(nrow(d), floor(part * nrow(d)))
+  train <- d[-idx_test, ]; test <- d[idx_test, ]
+  modele <- lm(formule, data = train)
+  pred <- predict(modele, newdata = test)
+  y <- test[[cible]]
+  res <- data.frame(
+    Methode = c("Moyenne", "Médiane", "Régression linéaire"),
+    RMSE = c(rmse(y, mean(train[[cible]])), rmse(y, median(train[[cible]])), rmse(y, pred)),
+    MAE  = c(mae(y, mean(train[[cible]])),  mae(y, median(train[[cible]])),  mae(y, pred)))
+  r2 <- 1 - sum((y - pred)^2) / sum((y - mean(y))^2)
+  cat(cible, ":", length(y), "valeurs masquées — R² de la régression =", round(r2, 3), "\n")
+  print(knitr::kable(res, digits = 2, caption = paste("Reconstruction de", cible)))
+  invisible(list(res = res, r2 = r2, modele = modele))
+}
+
+# Humidité : corrélée à la température (r = -0,55), à la latitude et à la saison
+d$mois_sin <- sin(2 * pi * d$mois / 12); d$mois_cos <- cos(2 * pi * d$mois / 12)
+d$jour_sin <- sin(2 * pi * d$jour_annee / 365.25); d$jour_cos <- cos(2 * pi * d$jour_annee / 365.25)
+exp_hum <- experience_masquage("humidite_moy", humidite_moy ~ temperature_2m_max + lat_c + mois_sin + mois_cos)
+# Température : corrélée à l'humidité, au cycle annuel et à la latitude
+exp_temp <- experience_masquage("temperature_2m_max", temperature_2m_max ~ humidite_moy + jour_sin + jour_cos + lat_c)
+```
+
+```{r masquage-qualitatif}
+set.seed(42)
+idx_test <- sample(nrow(d), floor(0.05 * nrow(d)))
+mode_statut <- names(sort(table(d$statut_geo[-idx_test]), decreasing = TRUE))[1]
+exactitude <- mean(d$statut_geo[idx_test] == mode_statut)
+cat("Mode de statut_geo :", mode_statut, "\n")
+cat("Exactitude de l'imputation par le mode :", sprintf("%.1f %%", 100 * exactitude),
+    "sur", length(idx_test), "valeurs masquées\n")
+cat("Limite : le mode ne prédit jamais la modalité rare (bordure) —\n")
+cat("si les manquants étaient informatifs, on créerait plutôt une modalité « Inconnu ».\n")
+```
+
+```{r imputation}
+imputer <- function(d_in) {
+  dd <- d_in
+  for (v in NUMS) if (anyNA(dd[[v]])) dd[[v]][is.na(dd[[v]])] <- median(dd[[v]], na.rm = TRUE)
+  for (cible in c("humidite_moy", "temperature_2m_max")) {
+    if (anyNA(dd[[cible]])) {
+      f <- if (cible == "humidite_moy") humidite_moy ~ temperature_2m_max + lat_c + mois_sin + mois_cos
+           else temperature_2m_max ~ humidite_moy + jour_sin + jour_cos + lat_c
+      ok <- !is.na(dd[[cible]])
+      m <- lm(f, data = dd[ok, ])
+      dd[[cible]][!ok] <- predict(m, newdata = dd[!ok, ])
+    }
+  }
+  for (v in CATS) if (anyNA(dd[[v]])) {
+    mode_v <- names(sort(table(dd[[v]]), decreasing = TRUE))[1]
+    dd[[v]][is.na(dd[[v]])] <- mode_v
+  }
+  dd
+}
+
+d_propre <- imputer(d)
+stopifnot(sum(is.na(d_propre)) == 0)
+cat("Imputation appliquée : 0 valeur manquante restante.\n")
+cat("Le fichier préparé n'en contenait déjà aucune : d_propre est identique à d,\n")
+cat("mais la chaîne d'imputation est en place et validée pour de futures données.\n")
+```
+
+**Conclusion du §3.** Sur l'humidité, la régression linéaire reconstruit les valeurs masquées avec une RMSE de `r round(exp_hum$res$RMSE[3], 2)` contre `r round(exp_hum$res$RMSE[2], 2)` pour la médiane et `r round(exp_hum$res$RMSE[1], 2)` pour la moyenne (R² = `r round(exp_hum$r2, 2)`) ; sur la température, RMSE de `r round(exp_temp$res$RMSE[3], 2)` °C contre `r round(exp_temp$res$RMSE[2], 2)` °C pour la médiane (R² = `r round(exp_temp$r2, 2)`). La régression est donc retenue pour ces deux variables météo, la médiane pour les autres numériques asymétriques, et le mode pour les qualitatives. En pratique, le jeu livré est déjà complet grâce à la récupération Open-Meteo en amont. **Précaution pour la modélisation :** les paramètres d'imputation (médianes, coefficients) devront être estimés sur le seul ensemble d'apprentissage, jamais sur l'ensemble de test, pour éviter toute fuite d'information.
+
+# Gestion des valeurs aberrantes
+
+**Détection (cours §II-2-2).** Règle de Tukey : une valeur est aberrante si elle sort de l'intervalle $[Q1 - 1{,}5 \times IQR,\; Q3 + 1{,}5 \times IQR]$. La détection est complétée par un contrôle de **plausibilité physique** (une humidité > 100 % ou une pluie négative serait une erreur de mesure ; une température de 48 °C au Maroc en été n'en est pas une).
+
+**Traitement.** Deux techniques sont possibles : **(a)** transformer la variable pour rapprocher les valeurs aberrantes du reste de la distribution, ou **(b)** supprimer les individus concernés. Le choix est fait variable par variable, avec justification **(c)**.
+
+```{r tukey}
+tukey <- do.call(rbind, lapply(NUMS, function(v) {
+  x <- d_propre[[v]]
+  q <- quantile(x, c(.25, .75), type = 7); iqr <- q[2] - q[1]
+  lo <- q[1] - 1.5 * iqr; hi <- q[2] + 1.5 * iqr
+  m <- x < lo | x > hi
+  data.frame(Variable = v, Q1 = q[1], Q3 = q[2], IQR = iqr, Borne_inf = lo, Borne_sup = hi,
+             Aberrantes = sum(m), Aberrantes_pct = round(100 * mean(m), 2),
+             Min_aberrante = if (any(m)) min(x[m]) else NA,
+             Max_aberrante = if (any(m)) max(x[m]) else NA, row.names = NULL)
+}))
+knitr::kable(tukey, digits = 3, caption = "Détection de Tukey (1,5 x IQR) par variable numérique")
+```
+
+```{r plausibilite}
+controles <- c(
+  "Humidité hors [0, 100] %" = sum(d_propre$humidite_moy < 0 | d_propre$humidite_moy > 100),
+  "Précipitations négatives" = sum(d_propre$precipitation_sum < 0),
+  "Vent négatif" = sum(d_propre$wind_speed_10m_max < 0),
+  "Température hors [-20, 55] °C" = sum(d_propre$temperature_2m_max < -20 | d_propre$temperature_2m_max > 55),
+  "Coordonnées hors emprise Maroc (lat 27-36, lon -17 à -1)" =
+    sum(d_propre$lat_c < 27 | d_propre$lat_c > 36 | d_propre$lon_c < -17 | d_propre$lon_c > -1),
+  "Mois hors 1-12" = sum(d_propre$mois < 1 | d_propre$mois > 12),
+  "Jour hors 1-366" = sum(d_propre$jour_annee < 1 | d_propre$jour_annee > 366))
+for (nom in names(controles)) cat(sprintf("%-55s : %d\n", nom, controles[[nom]]))
+cat("\nAucune valeur physiquement impossible : les extrêmes détectés sont des événements réels.\n")
+```
+
+```{r precip-special}
+p <- d_propre$precipitation_sum
+cat("Q1 =", quantile(p, .25, type = 7), ", Q3 =", quantile(p, .75, type = 7),
+    "→ IQR = 0, bornes de Tukey = [0, 0]\n")
+cat("Tukey signale donc", sum(p > 0), "valeurs aberrantes = tous les jours de pluie (22,1 %).\n")
+cat("La règle de Tukey est inadaptée à une variable à masse en zéro : on l'applique à la partie positive.\n\n")
+p_pos <- p[p > 0]
+q <- quantile(p_pos, c(.25, .75), type = 7); iqr <- q[2] - q[1]
+lo <- q[1] - 1.5 * iqr; hi <- q[2] + 1.5 * iqr
+cat(sprintf("Jours de pluie (n = %d) : bornes [%.2f, %.2f] mm → %d valeurs au-delà (%.1f %% des jours de pluie), max = %g mm\n",
+            length(p_pos), lo, hi, sum(p_pos > hi), 100 * mean(p_pos > hi), max(p_pos)))
+cat("Ce sont de vrais épisodes pluvieux (jusqu'à 69,5 mm/jour), pas des erreurs.\n")
+```
+
+```{r cout-suppression}
+masque_union <- rep(FALSE, nrow(d_propre))
+for (v in NUMS) {
+  x <- d_propre[[v]]
+  q <- quantile(x, c(.25, .75), type = 7); iqr <- q[2] - q[1]
+  masque_union <- masque_union | x < q[1] - 1.5 * iqr | x > q[2] + 1.5 * iqr
+}
+cat(sprintf("Lignes avec au moins une valeur aberrante (Tukey) : %d (%.1f %% du jeu)\n",
+            sum(masque_union), 100 * mean(masque_union)))
+cat("Supprimer ces lignes ferait perdre plus d'un quart des données, dont tous les jours de pluie,\n")
+cat("les journées de tempête et les cellules de l'Est : la suppression (b) est rejetée, la transformation (a) est retenue.\n")
+```
+
+```{r transformations-comparees}
+bilan <- function(x, f) c(Asym_avant = round(asymetrie(x), 3), Asym_apres = round(asymetrie(f(x)), 3),
+                          Kurt_avant = round(kurtosis_exces(x), 3), Kurt_apres = round(kurtosis_exces(f(x)), 3))
+comparaisons <- data.frame(
+  Variable = c("precipitation_sum", "wind_speed_10m_max", "wind_speed_10m_max",
+               "distance_grille_km", "distance_grille_km", "humidite_moy"),
+  Transformation = c("log(1+x)", "log(x)", "racine carrée", "racine carrée", "log(x)", "log(101-x) (inversion)"),
+  rbind(bilan(d_propre$precipitation_sum, log1p),
+        bilan(d_propre$wind_speed_10m_max, log),
+        bilan(d_propre$wind_speed_10m_max, sqrt),
+        bilan(d_propre$distance_grille_km, sqrt),
+        bilan(d_propre$distance_grille_km, log),
+        bilan(d_propre$humidite_moy, function(v) log(101 - v))))
+knitr::kable(comparaisons, caption = "Effet des transformations candidates sur asymétrie et kurtosis")
+```
+
+```{r winsorisation}
+x <- d_propre$wind_speed_10m_max
+q <- quantile(x, c(.25, .75), type = 7); iqr <- q[2] - q[1]
+lo <- q[1] - 1.5 * iqr; hi <- q[2] + 1.5 * iqr
+x_w <- pmin(pmax(x, lo), hi)
+cat(sprintf("Vent winsorisé dans [%.1f, %.1f] km/h : asymétrie %.2f → %.2f, moyenne %.2f → %.2f, écart-type %.2f → %.2f\n",
+            lo, hi, asymetrie(x), asymetrie(x_w), mean(x), mean(x_w), sd(x), sd(x_w)))
+cat("La winsorisation écrase 766 tempêtes à 30,1 km/h et perd leur intensité réelle ;\n")
+cat("le logarithme (asymétrie → -0,08) conserve l'ordre et les écarts relatifs : il est retenu.\n")
+```
+
+## Décisions par variable — techniques (a), (b) et justifications (c)
+
+| Variable | Aberrantes (Tukey) | Technique retenue | Justification |
+|---|---|---|---|
+| `precipitation_sum` | 5 033 (22,1 %) — artefact IQR = 0 | **(a) Transformation** `log(1+x)` + indicateur « pluie » (0/1) | Les valeurs > 0 sont de vrais jours de pluie ; les supprimer effacerait 22 % du jeu et toute l'information « il a plu ». `log(1+x)` comprime les épisodes extrêmes (asymétrie 7,95 → 3,22 ; sur les seuls jours de pluie : 0,98) tout en gardant 0 → 0. L'indicateur sépare « pluie ou non » de « quantité ». |
+| `wind_speed_10m_max` | 766 (3,4 %), max 56,3 km/h | **(a) Transformation** `log(x)` | Tempêtes réelles et pertinentes pour la propagation du feu. Le log ramène l'asymétrie de 1,14 à −0,08 (quasi-symétrique) sans détruire l'intensité, contrairement à la winsorisation (0,61) ou à la suppression. |
+| `distance_grille_km` | 500 (2,2 %), max 12,47 km | **(a) Transformation** racine carrée | Variable technique : les grandes distances signalent un appariement météo moins fiable, information à conserver. La racine carrée corrige l'asymétrie (0,85 → −0,17) ; le log sur-corrige (−1,48) et est rejeté. |
+| `temperature_2m_max` | 75 (0,33 %), −0,7 à 48 °C | **Conservation** | Valeurs plausibles au Maroc (froid d'altitude, canicule) et directement liées au risque de feu. La distribution est déjà quasi-symétrique : aucune transformation nécessaire. |
+| `humidite_moy` | 15 (0,07 %), 7,7–10,2 % | **Conservation** | Journées très sèches réelles — ce sont les conditions les plus favorables aux feux (taux de feu de 42,3 % sous 30 % d'humidité contre 35,2 % en moyenne). Les supprimer biaiserait l'étude du risque. |
+| `lon_c`, `lon_grille` | 162 / 156 (0,7 %), jusqu'à −1,8° | **Conservation** | Cellules réelles de l'Est du Maroc : en géographie, un « outlier » statistique est une position, pas une erreur. |
+| `lat_c`, `lat_grille`, `jour_annee` | 0 | **Conservation** | Aucune valeur hors bornes de Tukey. |
+| Toutes | — | **(b) Suppression : 0 ligne** | Aucune valeur physiquement impossible n'a été trouvée (contrôles ci-dessus). Une suppression naïve coûterait 26,5 % des lignes. Critère de suppression pour l'avenir : valeur hors bornes physiques (ex. humidité > 100 %, pluie < 0) — aucune ici. |
+
+```{r appliquer-transformations}
+d_transforme <- d_propre
+d_transforme$precipitation_log1p <- log1p(d_transforme$precipitation_sum)
+d_transforme$pluie_indicateur <- as.integer(d_transforme$precipitation_sum > 0)
+d_transforme$vent_log <- log(d_transforme$wind_speed_10m_max)
+d_transforme$distance_sqrt <- sqrt(d_transforme$distance_grille_km)
+
+for (col in c("precipitation_log1p", "vent_log", "distance_sqrt")) {
+  cat(sprintf("%-22s asymétrie = %6.3f   kurtosis = %6.3f\n", col,
+              asymetrie(d_transforme[[col]]), kurtosis_exces(d_transforme[[col]])))
+}
+cat("pluie_indicateur :", sprintf("%.1f %%", 100 * mean(d_transforme$pluie_indicateur)), "de jours de pluie\n")
+head(d_transforme[, c("precipitation_sum", "precipitation_log1p", "pluie_indicateur",
+                      "wind_speed_10m_max", "vent_log", "distance_grille_km", "distance_sqrt")])
+```
+
+```{r avant-apres, fig.width=10, fig.height=6}
+par(mfrow = c(2, 3), mar = c(4, 4, 3, 1))
+paires <- list(c("precipitation_sum", "precipitation_log1p", "Précipitations (mm)", "log(1+pluie)"),
+               c("wind_speed_10m_max", "vent_log", "Vent max (km/h)", "log(vent)"),
+               c("distance_grille_km", "distance_sqrt", "Distance grille (km)", "racine(distance)"))
+for (paire in paires) {
+  hist(d_transforme[[paire[1]]], breaks = 40, col = GRIS, border = "white",
+       main = paste(paire[3], "— avant"), xlab = "", ylab = "Effectif")
+}
+for (paire in paires) {
+  hist(d_transforme[[paire[2]]], breaks = 40, col = BLEU, border = "white",
+       main = paste(paire[4], "— après"), xlab = "", ylab = "Effectif")
+}
+mtext("Effet des transformations (valeurs aberrantes rapprochées)", outer = TRUE, line = -1.5, cex = 1.2)
+par(mfrow = c(1, 1))
+```
+
+# Normalisation des variables
+
+**Objectif (cours §II-2-4).** Ramener les variables à une échelle commune pour que les algorithmes sensibles aux distances ou aux amplitudes (k-NN, k-means, réseaux de neurones, régression régularisée) traitent chaque variable équitablement. Le choix suit le tableau du cours, fondé sur l'asymétrie et le kurtosis :
+
+- **Standardisation (z-score)** $z = \frac{x - \bar{x}}{s}$ → moyenne 0, écart-type 1 : distributions quasi-symétriques et mésokurtiques.
+- **Normalisation robuste** $x' = \frac{x - \text{médiane}}{IQR}$ → médiane 0, IQR 1 : distributions asymétriques ou leptokurtiques (insensible aux valeurs extrêmes).
+- **Transformation puis standardisation** : logarithme ou racine carrée d'abord (§4), puis z-score sur la variable transformée.
+- **Variables cycliques** (`mois`, `jour_annee`) : encodage $\sin/\cos$ — décembre (12) et janvier (1) sont voisins dans le temps, ce qu'une échelle linéaire ne peut pas exprimer.
+- **Variables qualitatives** : encodage *one-hot* (une colonne 0/1 par modalité) ; pas de normalisation d'échelle.
+
+```{r choix-normalisation}
+choix <- data.frame(
+  Variable = c("temperature_2m_max", "lon_c / lon_grille", "lat_c / lat_grille", "humidite_moy",
+               "precipitation_sum", "wind_speed_10m_max", "distance_grille_km",
+               "mois / jour_annee", "origine_meteo / statut_geo"),
+  Asymetrie = c(0.118, 0.025, -0.783, -0.675, 7.948, 1.140, 0.846, -0.238, NA),
+  Kurtosis = c(-0.171, -0.222, -0.226, -0.385, 87.941, 2.360, 2.214, -1.061, NA),
+  Normalisation = c("Z-score", "Z-score", "Robuste (médiane/IQR)", "Robuste (médiane/IQR)",
+                    "log(1+x) puis z-score (+ indicateur)", "log(x) puis z-score",
+                    "racine carrée puis z-score", "Encodage sin/cos", "One-hot"),
+  Justification = c("Quasi-symétrique, mésokurtique", "Quasi-symétriques",
+                    "Asymétrie négative ; transformer déformerait la géographie",
+                    "Asymétrie négative, variable bornée [0,100]",
+                    "Très asymétrique ; IQR = 0 rend la robuste inapplicable (division par 0)",
+                    "Asymétrie positive corrigée par le log (§4)",
+                    "Asymétrie positive corrigée par la racine (§4)",
+                    "Variables cycliques (décembre voisin de janvier)",
+                    "Qualitatives nominales"))
+knitr::kable(choix, caption = "Choix de normalisation par variable (tableaux asymétrie/kurtosis du cours)")
+```
+
+```{r normalisation}
+zscore <- function(x) as.numeric(scale(x))  # (x - moyenne) / écart-type
+robuste <- function(x) {
+  iqr <- IQR(x, type = 7)
+  stopifnot(iqr > 0)  # IQR nul : normalisation robuste inapplicable (division par 0)
+  (x - median(x)) / iqr
+}
+minmax <- function(x) (x - min(x)) / (max(x) - min(x))
+
+d_norm <- data.frame(id_observation = d_transforme$id_observation, feu = d_transforme$feu)
+for (v in c("temperature_2m_max", "lon_c", "lon_grille")) d_norm[[paste0(v, "_z")]] <- zscore(d_transforme[[v]])
+for (v in c("lat_c", "lat_grille", "humidite_moy")) d_norm[[paste0(v, "_robuste")]] <- robuste(d_transforme[[v]])
+d_norm$humidite_proportion <- d_transforme$humidite_moy / 100
+# Pluie : IQR(log1p) = 0 (77,9 % de zéros) → la robuste diviserait par 0 ; on standardise log1p (z-score)
+d_norm$precipitation_log1p_z <- zscore(d_transforme$precipitation_log1p)
+d_norm$pluie_indicateur <- d_transforme$pluie_indicateur
+d_norm$vent_log_z <- zscore(d_transforme$vent_log)
+d_norm$distance_sqrt_z <- zscore(d_transforme$distance_sqrt)
+d_norm$mois_sin <- d_transforme$mois_sin; d_norm$mois_cos <- d_transforme$mois_cos
+d_norm$jour_sin <- d_transforme$jour_sin; d_norm$jour_cos <- d_transforme$jour_cos
+d_norm$jour_annee_minmax <- minmax(d_transforme$jour_annee)
+# Qualitatives : one-hot (modalité rare de statut_geo conservée : elle signale les cellules de bordure)
+onehot <- model.matrix(~ origine_meteo + statut_geo - 1, data = d_transforme)
+d_norm <- cbind(d_norm, as.data.frame(onehot))
+head(d_norm)
+```
+
+```{r verification-normalisation}
+cols <- setdiff(names(d_norm), c("id_observation", "feu"))
+verif <- data.frame(
+  Variable = cols,
+  Moyenne = sapply(d_norm[cols], mean),
+  Ecart_type = sapply(d_norm[cols], sd),
+  Mediane = sapply(d_norm[cols], median),
+  IQR = sapply(d_norm[cols], function(x) IQR(x, type = 7)),
+  Min = sapply(d_norm[cols], min),
+  Max = sapply(d_norm[cols], max))
+cat("Valeurs manquantes dans le jeu normalisé :", sum(is.na(d_norm)),
+    "| valeurs infinies :", sum(sapply(d_norm, function(x) sum(is.infinite(x)))), "\n")
+knitr::kable(verif, digits = 3, caption = "Vérification des propriétés de chaque normalisation")
+```
+
+```{r export-normalise}
+write.csv(d_norm, "dataset_normalise_R.csv", row.names = FALSE)
+cat("dataset_normalise_R.csv exporté :", nrow(d_norm), "lignes x", ncol(d_norm), "colonnes\n")
+cat("Rappel : pour la modélisation, recalculer moyennes/médianes/IQR sur l'ensemble d'apprentissage seul.\n")
+```
+
+**Lecture de la vérification.** Les variables en z-score ont bien une moyenne de 0 et un écart-type de 1 ; les variables robustes ont une médiane de 0 et un IQR de 1. Cas particulier de la pluie : l'IQR de `log(1+x)` vaut 0 (77,9 % de zéros), la normalisation robuste diviserait par 0 — on standardise donc `log(1+x)` en z-score, l'indicateur « pluie » portant l'information binaire ; la pluie maximale reste très au-dessus des autres sans écraser l'échelle des pluies ordinaires (contrairement au min-max, où 69,5 mm compresserait toutes les pluies courantes près de 0). Le tableau de vérification confirme l'absence de valeur manquante ou infinie dans le jeu normalisé.
+
+# Visualisations et distributions des fréquences
+
+Pour chaque variable, le graphe est choisi selon son type (cours §II-3) :
+
+- **Variable numérique** : histogramme (distribution des fréquences par classes, règle de Sturges : $k = 1 + \log_2(n) = 16$ classes), courbe des fréquences cumulées, boîte à moustaches (*boxplot*, qui visualise Q1, médiane, Q3 et les valeurs hors bornes de Tukey) et QQ-plot (`qqnorm`/`qqline`, comparaison à la loi normale : les points alignés sur la droite indiquent une distribution proche de la gaussienne).
+- **Variable qualitative** : diagramme en barres (effectifs et pourcentages) et diagramme circulaire (parts relatives).
+- **Coordonnées** : nuage de points dans l'espace (longitude × latitude), qui redessine la carte du Maroc.
+- **Dates** : courbes temporelles des effectifs.
+- **Mois × feu** : pyramide des effectifs (avec feu / sans feu en miroir).
+
+```{r fonctions-graphiques}
+LIBELLES <- list(
+  lat_c = c("Latitude des observations", "Latitude (°)"),
+  lon_c = c("Longitude des observations", "Longitude (°)"),
+  jour_annee = c("Jour de l'année", "Jour de l'année"),
+  temperature_2m_max = c("Température maximale", "Température (°C)"),
+  precipitation_sum = c("Précipitations", "Précipitations (mm)"),
+  wind_speed_10m_max = c("Vent maximal", "Vent (km/h)"),
+  humidite_moy = c("Humidité moyenne", "Humidité (%)"),
+  lat_grille = c("Latitude de grille météo", "Latitude (°)"),
+  lon_grille = c("Longitude de grille météo", "Longitude (°)"),
+  distance_grille_km = c("Distance à la grille météo", "Distance (km)"))
+
+table_classes <- function(x, k = 16) {
+  classes <- cut(x, breaks = k)
+  eff <- table(classes)
+  t <- data.frame(Classe = names(eff), Effectif = as.integer(eff))
+  t$Frequence_pct <- round(100 * t$Effectif / sum(t$Effectif), 2)
+  t$Cumulee_pct <- round(cumsum(t$Frequence_pct), 2)
+  t
+}
+
+figure_numerique <- function(v) {
+  titre <- LIBELLES[[v]][1]; unite <- LIBELLES[[v]][2]
+  x <- d_propre[[v]]
+  par(mfrow = c(1, 3), mar = c(4, 4, 3, 4))
+  h0 <- hist(x, breaks = "Sturges", plot = FALSE)
+  h <- hist(x, breaks = h0$breaks, col = BLEU, border = "white",
+            main = paste(titre, "— histogramme"), xlab = unite, ylab = "Effectif",
+            ylim = c(0, max(h0$counts) * 1.18))
+  abline(v = mean(x), col = ORANGE, lwd = 2)
+  abline(v = median(x), col = "black", lwd = 1.5, lty = 2)
+  par(new = TRUE)
+  plot(h$mids, cumsum(h$counts) / length(x) * 100, type = "b", col = ORANGE, pch = 16, cex = 0.6,
+       axes = FALSE, xlab = "", ylab = "", ylim = c(0, 105))
+  axis(4, col = ORANGE, col.axis = ORANGE)
+  mtext("Fréquences cumulées (%)", side = 4, line = 2.5, col = ORANGE, cex = 0.8)
+  legend(if (asymetrie(x) > 2) "center" else "topleft", bty = "n", cex = 0.75,
+         legend = c(sprintf("Moyenne = %.2f", mean(x)), sprintf("Médiane = %.2f", median(x))),
+         col = c(ORANGE, "black"), lty = c(1, 2), lwd = c(2, 1.5))
+  boxplot(x, col = BLEU, main = paste(titre, "— boîte à moustaches"), ylab = unite)
+  qqnorm(x, col = BLEU, pch = 16, cex = 0.5, main = paste(titre, "— QQ-plot (loi normale)"),
+         xlab = "Quantiles théoriques", ylab = "Quantiles observés")
+  qqline(x, col = ORANGE, lwd = 1.5)
+  par(mfrow = c(1, 1))
+}
+```
+
+```{r figures-numeriques, fig.width=11, fig.height=3.8}
+for (v in NUMS) {
+  figure_numerique(v)
+  print(knitr::kable(table_classes(d_propre[[v]]),
+                     caption = paste("Distribution des fréquences par classes (Sturges) —", v)))
+}
+```
+
+```{r figures-qualitatives, fig.width=10, fig.height=4.2}
+figure_qualitative <- function(v, titre, ordre = NULL) {
+  freq <- table(d_propre[[v]])
+  if (!is.null(ordre)) freq <- freq[as.character(ordre)]
+  pct <- 100 * prop.table(freq)
+  par(mfrow = c(1, 2), mar = c(5, 4, 3, 1))
+  bp <- barplot(freq, col = BLEU, border = "white", main = paste(titre, "— effectifs"),
+                ylab = "Effectif", las = 2, ylim = c(0, max(freq) * 1.15))
+  text(bp, freq, labels = sprintf("%.1f %%", pct), pos = 3, cex = 0.8)
+  pie(freq, labels = sprintf("%s (%.1f %%)", names(freq), pct),
+      col = c(BLEU, ORANGE, "#2ECC71", "#9B59B6")[seq_along(freq)],
+      main = paste(titre, "— parts relatives"))
+  par(mfrow = c(1, 1))
+}
+
+figure_qualitative("mois", "Mois de l'année", ordre = 1:12)
+figure_qualitative("origine_meteo", "Origine de la météo")
+figure_qualitative("statut_geo", "Statut géographique")
+figure_qualitative("feu", "Présence de feu (variable à expliquer, contexte)")
+```
+
+```{r nuage-spatial, fig.width=8, fig.height=6}
+plot(d_propre$lon_c, d_propre$lat_c, col = ifelse(d_propre$feu == 1, ORANGE, BLEU),
+     pch = 16, cex = 0.35, xlab = "Longitude (°)", ylab = "Latitude (°)",
+     main = "Nuage de points spatial des observations — le contour du Maroc se dessine")
+legend("topright", legend = c("Sans feu", "Avec feu"), col = c(BLEU, ORANGE), pch = 16, pt.cex = 1.2)
+cat("Lecture : la densité est maximale au nord (Rif, Moyen Atlas) ; les points 'aberrants' en longitude\n")
+cat("sont les cellules réelles de l'Est (jusqu'à -1,8°), confirmant la conservation décidée au §4.\n")
+```
+
+```{r courbes-temporelles, fig.width=10, fig.height=3.8}
+annees <- as.integer(substr(d_propre$acq_date, 1, 4))
+par_annee <- table(annees)
+mois_cle <- substr(d_propre$acq_date, 1, 7)
+par_mois <- table(mois_cle)
+dates_mois <- as.Date(paste0(names(par_mois), "-01"))
+
+par(mfrow = c(1, 2), mar = c(4, 4, 3, 1))
+plot(as.integer(names(par_annee)), as.integer(par_annee), type = "b", col = BLEU, lwd = 2, pch = 16,
+     main = "Effectifs par année d'observation", xlab = "Année", ylab = "Effectif")
+plot(dates_mois, as.integer(par_mois), type = "l", col = BLEU, lwd = 1.2,
+     main = "Effectifs mensuels 2018-2025", xlab = "Date", ylab = "Effectif")
+lines(dates_mois, as.numeric(filter(as.integer(par_mois), rep(1/3, 3), sides = 2)),
+      col = ORANGE, lwd = 2)
+legend("topleft", legend = "Moyenne mobile (3 mois)", col = ORANGE, lty = 1, lwd = 2, bty = "n", cex = 0.8)
+par(mfrow = c(1, 1))
+```
+
+```{r pyramide, fig.width=9, fig.height=6}
+pyr <- table(d_propre$mois, d_propre$feu)
+mois_noms <- c("Janv.", "Févr.", "Mars", "Avr.", "Mai", "Juin", "Juil.", "Août", "Sept.", "Oct.", "Nov.", "Déc.")
+par(mar = c(5, 7, 4, 2))
+barplot(-pyr[, "0"], horiz = TRUE, col = BLEU, border = "white", names.arg = mois_noms, las = 1, cex.names = 0.85,
+        xlim = c(-max(pyr[, "0"]) * 1.15, max(pyr[, "1"]) * 1.2), xlab = "Effectif",
+        main = "Pyramide des effectifs par mois selon la présence de feu")
+avec_feu <- pyr[, "1"]; names(avec_feu) <- NULL  # éviter de redessiner les numéros de mois
+barplot(avec_feu, horiz = TRUE, col = ORANGE, border = "white", add = TRUE, axes = FALSE)
+text(-pyr[, "0"] - 30, seq_len(12) * 1.2 - 0.5, labels = pyr[, "0"], adj = 1, cex = 0.8)
+text(pyr[, "1"] + 30, seq_len(12) * 1.2 - 0.5, labels = pyr[, "1"], adj = 0, cex = 0.8)
+legend("bottomright", legend = c("Sans feu", "Avec feu"), fill = c(BLEU, ORANGE), bty = "n")
+par(mar = c(5, 4, 4, 2))
+cat("Lecture : la pyramide est presque symétrique d'un mois à l'autre — le ratio feu/sans-feu\n")
+cat("est constant (≈ 35 % / 65 %) : c'est la signature du plan d'échantillonnage (§2).\n")
+```
+
+```{r jour-courbe, fig.width=10, fig.height=3.8}
+par_jour <- table(factor(d_propre$jour_annee, levels = 1:366))
+plot(1:366, as.integer(par_jour), type = "l", col = GRIS, lwd = 0.8,
+     xlab = "Jour de l'année", ylab = "Effectif",
+     main = "Distribution des observations sur l'année")
+lines(1:366, as.numeric(filter(as.integer(par_jour), rep(1/7, 7), sides = 2)), col = BLEU, lwd = 2)
+abline(v = 286, col = ORANGE, lty = 2, lwd = 1.5)
+legend("topleft", legend = c("Effectif du jour", "Moyenne mobile (7 jours)", "Mode : jour 286 (mi-octobre)"),
+       col = c(GRIS, BLEU, ORANGE), lty = c(1, 1, 2), lwd = c(1, 2, 1.5), bty = "n", cex = 0.8)
+```
+
+**Lecture des graphiques.** Les QQ-plots confirment les lectures numériques : la température suit presque la droite `qqline` (distribution proche de la normale, légers écarts aux extrémités), tandis que les précipitations et le vent s'en écartent fortement aux queues (distributions asymétriques à queues lourdes) — d'où les transformations du §4. Les boîtes à moustaches visualisent les valeurs hors bornes de Tukey comptées au §4 (points au-delà des moustaches). Les tableaux de classes donnent, pour chaque variable numérique, la distribution des fréquences absolues, relatives et cumulées demandée. Le nuage spatial redessine le Maroc et montre la concentration septentrionale des observations. Les courbes temporelles montrent une couverture régulière des 8 années, et la pyramide mois × feu visualise le ratio constant imposé par l'échantillonnage.
+
+# Conclusion
+
+**Réponses aux six questions.**
+
+1. **Mesures statistiques (§1).** Pour les 10 variables numériques : moyenne, médiane, mode(s), variance, écart-type, min, Q1, Q3, max, étendue, IQR, percentiles P5–P95, asymétrie et kurtosis. Pour les variables qualitatives : effectifs, fréquences relatives et cumulées, mode.
+2. **Interprétation (§2).** Température quasi-symétrique (dominante 20–30 °C, 50,9 %) ; précipitations très asymétriques avec 77,9 % de jours sans pluie ; vent asymétrique à droite (dominant 10–20 km/h) ; humidité asymétrique à gauche (jours très secs rares mais critiques) ; observations concentrées au nord du Maroc ; mois dominant octobre (12,6 %) avec un taux de feu constant ≈ 35 % révélant le plan d'échantillonnage ; modalités rares identifiées (bordure géographique 2,5 %, météo initiale 7,4 %).
+3. **Valeurs manquantes (§3).** Aucune dans le fichier préparé (météo récupérée à la source via Open-Meteo, 92,6 % des lignes). Politique validée par masquage contrôlé : régression linéaire pour la température et l'humidité (RMSE nettement inférieure à la médiane, voir §3), médiane pour les autres numériques asymétriques, mode pour les qualitatives.
+4. **Valeurs aberrantes (§4).** Détection de Tukey + plausibilité physique : aucune valeur impossible. Technique (a) transformation retenue — `log(1+x)` pour la pluie (+ indicateur), `log(x)` pour le vent, racine carrée pour la distance — et conservation justifiée pour la température, l'humidité et les longitudes (extrêmes réels et informatifs). Technique (b) suppression : 0 ligne, car une suppression naïve coûterait 26,5 % des données.
+5. **Normalisation (§5).** Z-score pour les variables quasi-symétriques, normalisation robuste (médiane/IQR) pour les asymétriques, transformations puis mise à l'échelle pour la pluie, le vent et la distance, encodage sin/cos pour les variables cycliques, one-hot pour les qualitatives. Jeu exporté : `dataset_normalise_R.csv`.
+6. **Visualisations (§6).** Histogrammes avec fréquences cumulées, boîtes à moustaches et QQ-plots (`qqnorm`/`qqline`) pour chaque variable numérique ; barres et diagrammes circulaires pour les qualitatives ; nuage de points spatial ; courbes temporelles ; pyramide mois × feu ; tableaux de fréquences par classes (Sturges) pour toutes les numériques.
+
+**Limites et vigilance.** (i) Le taux de feu constant par mois interdit toute conclusion de saisonnalité des feux à partir des effectifs bruts. (ii) `acq_date` et `date` sont redondantes. (iii) La distance à la grille et le statut de bordure signalent des appariements météo moins fiables : à surveiller en analyse bivariée. (iv) Les transformations réduisent l'influence des extrêmes sans les effacer ; les seuils physiques (canicule, sécheresse) restent lisibles dans les variables d'origine, conservées dans le fichier source.
+
+**Suite naturelle (Chapitre 3 — analyse bivariée).** Croiser chaque variable explicative avec `feu` : les premiers signaux univariés suggèrent déjà des liens à tester — taux de feu de 38,1 % au-dessus de 35 °C contre 13,2 % sous 10 °C, 42,3 % sous 30 % d'humidité, et 22,2 % les jours de pluie contre 38,9 % les jours secs. Ces croisements, avec tests d'association et mesures d'effet, feront l'objet du chapitre suivant.
+
+```{r session}
+sessionInfo()
+```
