@@ -1,55 +1,67 @@
-# Incendies de forêt au Maroc — analyse exploratoire
+# Morocco Wildfire Data Analysis
 
-Analyse en R de **22 788 observations** liées aux incendies et aux conditions météorologiques au Maroc. Le dépôt rassemble les scripts, le jeu de données préparé, les graphiques, les résultats exportés et le compte rendu PDF.
+Analyse exploratoire des feux de forêt au Maroc à partir des détections, des observations météorologiques et des informations géographiques associées.
 
-## Aperçu
+Le dépôt suit les trois étapes du projet de fin de module : analyse univariée, analyse bivariée et analyse multivariée. Chaque étape possède son notebook R Markdown, ses données utiles et ses résultats.
 
-### Présence de feu dans le jeu de données
+## Structure du dépôt
 
-![Répartition des observations selon la présence de feu](Analyse_Univariee/Analyse_Univariee_RStudio/graphiques/feu.png)
+```text
+.
+├── Analyse_Univariee/
+│   ├── Analyse_Univariee_Feux_Maroc.Rmd
+│   ├── Analyse_Univariee_Feux_Maroc.html
+│   ├── dataset_feux_meteo_prepare.csv
+│   ├── dataset_normalise_R.csv
+│   └── figure/
+├── Analyse_Bivariee/
+│   ├── Analyse_Bivariee_Feux_Maroc.Rmd
+│   ├── Analyse_Bivariee_Feux_Maroc.html
+│   ├── Rapport_Analyse_Bivariee_Feux_Maroc.pdf
+│   ├── dataset_feux_meteo_prepare.csv
+│   └── figure/
+└── Analyse_Multivariee/
+    ├── Analyse_Multivariee_Feux_Maroc.Rmd
+    ├── Analyse_Multivariee_Feux_Maroc.pdf
+    ├── dataset_feux_meteo_prepare.csv
+    └── figure/
+```
 
-### Température maximale quotidienne
+| Étape | Dossier | Analyses principales |
+|---|---|---|
+| 1 | [`Analyse_Univariee/`](Analyse_Univariee/) | Description des variables, qualité des données, valeurs manquantes et atypiques, distributions, graphiques et normalisation. |
+| 2 | [`Analyse_Bivariee/`](Analyse_Bivariee/) | Relations entre variables : corrélations, comparaisons de groupes, tests d’association, régression et interprétation. |
+| 3 | [`Analyse_Multivariee/`](Analyse_Multivariee/) | AFC et ACM pour les variables catégorielles, ACP pour les variables numériques, inertie, contributions, cos² et plans factoriels. |
 
-![Distribution de la température maximale](Analyse_Univariee/Analyse_Univariee_RStudio/graphiques/temperature_2m_max.png)
+## Démarrage rapide
 
-### Température et humidité
+### Prérequis
 
-![Relation entre température et humidité](Analyse_Bivariee/nuage_temperature_humidite.png)
+- R et RStudio
+- `rmarkdown` et `knitr` pour compiler les notebooks
+- Une distribution LaTeX compatible avec XeLaTeX pour produire les rapports PDF
 
-Les autres graphiques et tableaux sont disponibles dans `Analyse_Univariee/Analyse_Univariee_RStudio/graphiques/` et `resultats/`.
+Les notebooks utilisent aussi certains packages d’analyse. Leurs noms et les instructions d’installation figurent au début de chaque fichier `.Rmd` ou dans le fichier `LISEZMOI.md` du dossier concerné.
 
-## Contenu
+### Ouvrir un livrable
 
-| Dossier | Contenu |
-|---|---|
-| `Analyse_Univariee/Analyse_Univariee_RStudio/` | Analyse descriptive de 17 variables, jeu de données préparé, graphiques, tableaux CSV et compte rendu PDF |
-| `Analyse_Bivariee/` | Étude de la relation entre température maximale et humidité moyenne, avec régression linéaire et corrélation de Pearson |
+1. Choisir l’un des trois dossiers d’analyse.
+2. Ouvrir son fichier `.Rmd` dans RStudio.
+3. Cliquer sur **Knit** et choisir le format HTML ou PDF proposé par le notebook.
+4. Pour lire les résultats sans exécuter le code, consulter le HTML ou le PDF déjà fourni lorsqu’il est disponible.
 
-## Démarrer
+Les CSV nécessaires sont fournis dans les dossiers correspondants; les notebooks peuvent être exécutés sans chemin propre à un autre ordinateur. Les fichiers et détails propres à chaque étape sont décrits dans les `LISEZMOI*.md` des dossiers.
 
-Prérequis : **R**. Les scripts utilisent les bibliothèques de base de R, sans extension à installer.
+## Données et interprétation
 
-1. Ouvrir `Analyse_Univariee/Analyse_Univariee_RStudio/Analyse_Univariee.Rproj` dans RStudio.
-2. Ouvrir `analyse_univariee.R` et cliquer sur **Source**. Le script lit le CSV fourni et régénère les statistiques et graphiques.
-3. Pour l’analyse bivariée, ouvrir `Analyse_Bivariee/Analyse_Bivariee.Rproj`, puis exécuter `analyse_bivariee.R`.
+Le jeu préparé contient 22 788 observations et 17 variables. Il associe des observations de feu, des mesures météorologiques et des informations de position et de provenance. Les rapports décrivent les traitements et les variables utilisées.
 
-Les chemins de données sont relatifs au projet : aucune dépendance à un chemin propre à un ordinateur n’est nécessaire.
+Les résultats sont descriptifs et associatifs. Ils dépendent de la couverture des sources, de la préparation du jeu et, pour certaines méthodes, du regroupement des mesures en classes. Ils ne suffisent pas à établir une relation causale.
 
-## Données et sources
+## Sources
 
-Le jeu de données préparé contient 22 788 lignes et 17 variables, sans valeur manquante selon l’inventaire exporté. Il combine des détections de feux, des observations météorologiques et des informations géographiques. Les définitions, références et liens d’origine sont documentés dans le compte rendu et dans [`SOURCES_URL.md`](Analyse_Univariee/Analyse_Univariee_RStudio/SOURCES_URL.md).
+- [NASA FIRMS](https://firms.modaps.eosdis.nasa.gov/country/)
+- [Open-Meteo Historical Weather API](https://open-meteo.com/en/docs/historical-weather-api)
+- [geoBoundaries](https://www.geoboundaries.org/)
 
-Les sources comprennent notamment [NASA FIRMS](https://firms.modaps.eosdis.nasa.gov/country/), [Open-Meteo Historical Weather API](https://open-meteo.com/en/docs/historical-weather-api) et [geoBoundaries](https://www.geoboundaries.org/).
-
-## Résultats
-
-- [Compte rendu complet (PDF)](Analyse_Univariee/Analyse_Univariee_RStudio/Compte_rendu_Analyse_univariee_RStudio.pdf)
-- [Statistiques numériques](Analyse_Univariee/Analyse_Univariee_RStudio/resultats/statistiques_numeriques_R.csv)
-- [Inventaire des variables](Analyse_Univariee/Analyse_Univariee_RStudio/resultats/inventaire_R.csv)
-- [Graphiques univariés](Analyse_Univariee/Analyse_Univariee_RStudio/graphiques/)
-
-Les transformations du fichier `transformations_exemples_R.csv` sont des exemples descriptifs calculés sur l’ensemble du jeu fourni. Pour une évaluation prédictive, tout paramètre de transformation doit être ajusté uniquement sur les données d’entraînement.
-
-## Limites
-
-Cette analyse décrit les données disponibles et ne démontre pas de lien causal. Les détections satellites ne représentent pas nécessairement tous les incendies, et les résultats dépendent de la couverture et de la préparation des données. Le rapport détaille la méthode et les sources utilisées.
+Les références détaillées et les choix de préparation sont documentés dans les fichiers de chaque étape.
